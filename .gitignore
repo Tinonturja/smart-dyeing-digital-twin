@@ -1,6 +1,22 @@
 # Default deny: explicitly allow reviewed source files only.
 *
+!*/
+
 !.gitignore
 !README.md
+!requirements.txt
+!pytest.ini
+!src/sdtwin/*.py
+!tests/*.py
+!viewer/replay_template.html
+!docs/ARCHITECTURE.md
+!docs/DATA_SOURCES.md
+!docs/TIME_ALIGNMENT.md
 
-# Future folders and files require an intentional allowlist update.
+# Never committed: plant data, row-level outputs, inputs, handoff notes.
+restricted/
+inputs/
+third_party/
+logs/
+checkpoints/
+__pycache__/

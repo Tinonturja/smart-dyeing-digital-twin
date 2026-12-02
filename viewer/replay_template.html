@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Batch replay (offline)</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f5f8,#0f1220);--card:light-dark(#fff,#181c2e);--ink:light-dark(#15181e,#e7e9f1);--mut:light-dark(#5a6070,#9aa1b5);--ln:light-dark(#dcdfe7,#2b3049);--t:#d1452f;--sp:#2f6fd1;--lv:#2a9d8f;--q:#8e5bd1;--rec:#1f7a4d;--set:#8a5a00;--der:#5a4fb3;--na:#9a2c2c}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+header{padding:18px max(3vw,14px) 10px}h1{font-size:24px;margin:0 0 4px}header p{margin:0;color:var(--mut);max-width:90ch;font-size:14px}
+main{display:grid;grid-template-columns:260px minmax(0,1fr);gap:14px;padding:10px max(3vw,14px) 30px}
+.card{background:var(--card);border:1px solid var(--ln);border-radius:10px}
+#list{max-height:calc(100vh - 40px);overflow:auto;position:sticky;top:10px;align-self:start}
+#list button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--ln);background:none;color:inherit;font:inherit;padding:9px 12px;cursor:pointer;min-height:44px}
+#list button[aria-current=true]{background:light-dark(#e8edf8,#232a47)}#list small{display:block;color:var(--mut);font-size:12.5px}
+section.card{padding:14px 16px;margin-bottom:14px}h2{font-size:18px;margin:0 0 8px}h3{font-size:15px;margin:12px 0 6px}
+.tag{display:inline-block;font:600 11px system-ui;padding:1px 6px;border-radius:8px;color:#fff;vertical-align:1px;margin-left:6px}
+.REC{background:var(--rec)}.SET{background:var(--set)}.DER{background:var(--der)}.NA{background:var(--na)}
+table{border-collapse:collapse;width:100%;font-size:14px}td,th{border-bottom:1px solid var(--ln);padding:5px 6px;text-align:left;vertical-align:top}th{color:var(--mut);font-weight:600;width:34%}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.fig{position:relative;height:340px}.fig svg{position:absolute;inset:0;width:100%;height:100%}
+.ctl{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:8px}.ctl input[type=range]{flex:1 1 260px;height:44px}
+.ctl button{height:40px;min-width:80px;border-radius:8px;border:1px solid var(--ln);background:var(--card);color:inherit;font:600 14px system-ui;cursor:pointer}
+.read{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-top:8px}.read div{border:1px solid var(--ln);border-radius:8px;padding:6px 10px}.read b{display:block;font-size:20px;font-variant-numeric:tabular-nums}.read span{font-size:12.5px;color:var(--mut)}
+.leg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mut)}.leg i{display:inline-block;width:14px;height:3px;vertical-align:4px;margin-right:5px}
+.note{font-size:13px;color:var(--mut)}
+@media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}#list{position:static;max-height:240px}}
+</style></head><body>
+<header><h1>Batch replay: recipe and recorded controller curve</h1>
+<p>Historical replay of recorded data from the plant's batch database, offline. It is not a live view, not a forecast and not a control tool. Labels show where each value comes from:
+<span class="tag REC">RECORDED</span> controller log or batch record, <span class="tag SET">SET</span> recipe as set (not confirmed dispensing), <span class="tag DER">DERIVED</span> computed here, <span class="tag NA">UNAVAILABLE</span> not in the data.</p></header>
+<main><nav id="list" class="card" aria-label="Batches"></nav><div id="view"></div></main>
+<script>
+{
+const DATA=/*__DATA__*/null;
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const tag=k=>`<span class="tag ${k}">${{REC:'RECORDED',SET:'SET',DER:'DERIVED',NA:'UNAVAILABLE'}[k]}</span>`;
+const fmt=(v,u,d=1)=>v==null?'<span class="note">not recorded</span>':`${Number(v).toLocaleString('en',{maximumFractionDigits:d})}${u?' '+u:''}`;
+// Plant local times are shown as written in the data, independent of the viewer's time zone.
+const clock=(base,min)=>{const t=new Date(Date.parse(base.slice(0,19).replace(' ','T')+'Z')+min*60000);return t.toISOString().slice(5,16).replace('T',' ')};
+let cur=null,pos=0,timer=null;
+const list=document.getElementById('list'),view=document.getElementById('view');
+if(!DATA||!DATA.batches.length){view.innerHTML='<section class="card">No batches in this bundle.</section>'}
+list.innerHTML=(DATA?.batches||[]).map((b,i)=>`<button data-i="${i}"><b>${esc(b.pid)}</b> ${b.has_heating?'':'<small style="display:inline">(no heating)</small>'}<small>Machine ${esc(b.machine)} · ${esc(b.started).slice(0,16)}</small><small>${esc(b.colour||'colour not recorded')}</small></button>`).join('');
+list.addEventListener('click',e=>{const t=e.target.closest('button');if(t)show(+t.dataset.i)});
+function show(i){
+  cur=DATA.batches[i];stop();
+  for(const x of list.querySelectorAll('button'))x.setAttribute('aria-current',x.dataset.i==i);
+  const b=cur,s=b.series,start=b.batch_start_minute,fin=start+b.duration_min;
+  pos=Math.max(0,s.minute.findIndex(m=>m>=start));
+  const rec=b.recipe.map(st=>`<h3>Step ${esc(st.step)}${st.sub?'.'+esc(st.sub):''} ${st.items.some(x=>x.is_dye)?'(contains dyes)':''}</h3><table><thead><tr><th style="width:auto">Product ${tag('SET')}</th><th class="num" style="width:22%">Concentration</th><th class="num" style="width:18%">Set amount</th></tr></thead><tbody>${st.items.map(x=>`<tr><td>${esc(x.product)}${x.is_dye?' <span class="note">dye</span>':''}</td><td class="num">${x.conc==null?'':esc(x.conc)+' '+esc(x.unit==='%'?'% owf':x.unit)}</td><td class="num">${x.set_kg<1?(x.set_kg*1000).toFixed(0)+' g':x.set_kg.toFixed(2)+' kg'}</td></tr>`).join('')}</tbody></table>`).join('')||'<p class="note">No recipe lines for this batch.</p>';
+  view.innerHTML=`
+  <section class="card"><h2>Batch ${esc(b.pid)}</h2><table>
+   <tr><th>Machine ID ${tag('REC')}</th><td>${esc(b.machine)}</td></tr>
+   <tr><th>Lot / colour / buyer ${tag('REC')}</th><td>${esc(b.lot)} · ${esc(b.colour||'n/a')} · ${esc(b.buyer||'n/a')}</td></tr>
+   <tr><th>Fabric text ${tag('REC')}</th><td>${esc(b.fabric||'n/a')}</td></tr>
+   <tr><th>Loaded / started / finished ${tag('REC')}</th><td>${esc(b.loaded).slice(0,16)} / ${esc(b.started).slice(0,16)} / ${esc(b.finished).slice(0,16)} (plant local time)</td></tr>
+   <tr><th>Log alignment ${tag('DER')}</th><td>Log minute 0 = ${esc(b.log_start_local).slice(0,16)} local, matches ${esc(b.log_anchor)}. Batch start at log minute ${fmt(b.batch_start_minute,'',1)}.</td></tr>
+   <tr><th>Batch time / set time / stop time ${tag('REC')}</th><td>${fmt(b.batch_time_min,'min',0)} / ${fmt(b.set_time_min,'min',0)} / ${fmt(b.stop_time_min,'min',0)} <span class="note">(set time meaning unconfirmed)</span></td></tr>
+   <tr><th>Additions ${tag('REC')}</th><td>${fmt(b.additions_recorded,'',0)} recorded <span class="note">(count only; no times; zero does not prove right-first-time)</span></td></tr>
+   <tr><th>Water ${tag('REC')}</th><td>${fmt(b.water_l_metered,'L',0)} <span class="note">(batch total from the consumption record)</span></td></tr>
+   <tr><th>Fabric / liquor ${tag('DER')}</th><td>${fmt(b.fabric_kg_derived,'kg',1)} / ${fmt(b.liquor_l_derived,'L',0)} <span class="note">(back-calculated from recipe % owf and g/l lines)</span></td></tr>
+  </table></section>
+  <section class="card"><h2>Recorded controller curve ${tag('REC')}</h2>
+   <div class="leg"><span><i style="background:var(--t)"></i>Bath temperature (channel 1)</span><span><i style="background:var(--sp)"></i>Temperature setpoint (channel 25)</span><span><i style="background:var(--lv)"></i>Level (channel 10, unit unconfirmed)</span>${b.channels_present.Q?'<span><i style="background:var(--q)"></i>Inflow (channel 11, unit unconfirmed)</span>':''}<span>Shaded: before the recorded batch start</span></div>
+   <div class="fig"><svg id="ch" role="img" aria-label="Recorded temperature and setpoint"></svg></div>
+   <div class="ctl"><button id="play" type="button">Play</button><input id="slider" type="range" min="0" max="${s.minute.length-1}" value="${pos}" aria-label="Replay position"><span id="clk" class="num"></span></div>
+   <div class="read" id="read"></div>
+   <p class="note">Values are the last controller update in each minute (zero-order hold). Channel meanings for level and inflow, and their units, need plant confirmation. A setpoint of 0 is shown as recorded; it probably means temperature control is off (for example during fill or drain), but this is unconfirmed.${b.channels_present.Q?'':' Inflow (channel 11) has no values for this batch.'}</p></section>
+  <section class="card"><h2>Recipe as set ${tag('SET')}</h2><p class="note">Set amounts from the recipe system, grouped by step in recorded order. Step order does not show when a product was added; actual dosing times are not in the data.</p>${rec}</section>
+  <section class="card"><h2>Not available in this data ${tag('NA')}</h2><table>${DATA.unavailable.map(([k,v])=>`<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table></section>`;
+  document.getElementById('slider').addEventListener('input',e=>{pos=+e.target.value;draw()});
+  document.getElementById('play').addEventListener('click',()=>timer?stop():play());
+  new ResizeObserver(draw).observe(document.querySelector('.fig'));
+  draw();
+}
+function play(){const n=cur.series.minute.length;const step=Math.max(1,Math.round(n/600));timer=setInterval(()=>{pos=Math.min(n-1,pos+step);document.getElementById('slider').value=pos;draw();if(pos>=n-1)stop()},40);document.getElementById('play').textContent='Pause'}
+function stop(){if(timer)clearInterval(timer);timer=null;const p=document.getElementById('play');if(p)p.textContent='Play'}
+function draw(){
+  const svg=document.getElementById('ch');if(!svg||!cur)return;const W=svg.clientWidth,H=svg.clientHeight;if(!W)return;
+  const s=cur.series,M=s.minute,n=M.length,start=cur.batch_start_minute,fin=start+cur.duration_min;
+  const pl=46,pr=50,pt=10,pb=30,x0=M[0],x1=M[n-1];
+  const X=m=>pl+(m-x0)/(x1-x0||1)*(W-pl-pr);
+  const tv=[...s.T,...s.SP].filter(v=>v!=null);const ymax=Math.max(100,Math.ceil(Math.max(...tv)/10)*10),ymin=0;
+  const Y=v=>pt+(1-(v-ymin)/(ymax-ymin))*(H-pt-pb);
+  const lv=s.L.filter(v=>v!=null);const lmax=lv.length?Math.max(1,...lv)*1.1:1;const YL=v=>pt+(1-v/lmax)*(H-pt-pb);
+  const path=(arr,f)=>{let d='',on=false;for(let i=0;i<n;i++){const v=arr[i];if(v==null){on=false;continue}d+=(on?'L':'M')+X(M[i]).toFixed(1)+' '+f(v).toFixed(1);on=true}return d};
+  let g='';for(let v=ymin;v<=ymax;v+=20)g+=`<line x1="${pl}" x2="${W-pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="currentColor" stroke-opacity=".12"/><text x="${pl-6}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="currentColor" fill-opacity=".7">${v}</text>`;
+  const ticks=6;for(let k=0;k<=ticks;k++){const m=x0+(x1-x0)*k/ticks;g+=`<text x="${X(m)}" y="${H-10}" text-anchor="middle" font-size="11" fill="currentColor" fill-opacity=".7">${clock(cur.log_start_local,m).slice(6)}</text>`}
+  g+=`<text x="${W-pr+6}" y="${pt+10}" font-size="11" fill="currentColor" fill-opacity=".7">level</text><text x="8" y="${pt+10}" font-size="11" fill="currentColor" fill-opacity=".7">°C</text>`;
+  const shade=start>x0?`<rect x="${pl}" y="${pt}" width="${Math.max(0,X(Math.min(start,x1))-pl)}" height="${H-pt-pb}" fill="currentColor" fill-opacity=".06"/>`:'';
+  const mk=(m,l)=>m>=x0&&m<=x1?`<line x1="${X(m)}" x2="${X(m)}" y1="${pt}" y2="${H-pb}" stroke="currentColor" stroke-opacity=".5" stroke-dasharray="4 3"/><text x="${X(m)+4}" y="${pt+12}" font-size="11" fill="currentColor">${l}</text>`:'';
+  const c=M[pos];
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
+  svg.innerHTML=g+shade+mk(start,'start')+mk(fin,'finish')+
+   `<path d="${path(s.L,YL)}" fill="none" stroke="var(--lv)" stroke-width="1.2" stroke-opacity=".7"/>`+
+   (cur.channels_present.Q?`<path d="${path(s.Q,YL)}" fill="none" stroke="var(--q)" stroke-width="1.2" stroke-opacity=".7"/>`:'')+
+   `<path d="${path(s.SP,Y)}" fill="none" stroke="var(--sp)" stroke-width="1.8"/><path d="${path(s.T,Y)}" fill="none" stroke="var(--t)" stroke-width="1.8"/>`+
+   `<line x1="${X(c)}" x2="${X(c)}" y1="${pt}" y2="${H-pb}" stroke="currentColor" stroke-width="1.5"/>`;
+  const rel=c-start;
+  document.getElementById('clk').textContent=`${clock(cur.log_start_local,c)} local · ${rel>=0?'+':''}${Math.round(rel)} min from batch start`;
+  const v=(a,u,d=1)=>a[pos]==null?'n/a':Number(a[pos]).toFixed(d)+u;
+  document.getElementById('read').innerHTML=`<div><b>${v(s.T,' °C')}</b><span>Bath temperature</span></div><div><b>${v(s.SP,' °C')}</b><span>Setpoint</span></div><div><b>${v(s.L,'',0)}</b><span>Level (unit unconfirmed)</span></div><div><b>${rel<0?'before start':rel>cur.duration_min?'after finish':'running'}</b><span>Batch phase (from batch record)</span></div>`;
+}
+if(DATA&&DATA.batches.length)show(0);
+}
+</script></body></html>
