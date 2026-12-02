@@ -1,0 +1,6 @@
+# Default deny: explicitly allow reviewed source files only.
+*
+!.gitignore
+!README.md
+
+# Future folders and files require an intentional allowlist update.
