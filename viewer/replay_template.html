@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Batch replay (offline)</title>
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#f4f5f8,#0f1220);--card:light-dark(#fff,#181c2e);--ink:light-dark(#15181e,#e7e9f1);--mut:light-dark(#5a6070,#9aa1b5);--ln:light-dark(#dcdfe7,#2b3049);--t:#d1452f;--sp:#2f6fd1;--lv:#2a9d8f;--q:#8e5bd1;--m:#e08a00;--or:#b35a00;--rec:#1f7a4d;--set:#8a5a00;--der:#5a4fb3;--na:#9a2c2c}
+:root{color-scheme:light dark;--bg:light-dark(#f4f5f8,#0f1220);--card:light-dark(#fff,#181c2e);--ink:light-dark(#15181e,#e7e9f1);--mut:light-dark(#5a6070,#9aa1b5);--ln:light-dark(#dcdfe7,#2b3049);--t:#d1452f;--sp:#2f6fd1;--lv:#2a9d8f;--q:#8e5bd1;--m:#e08a00;--or:#b35a00;--inf:#0f6b78;--rec:#1f7a4d;--set:#8a5a00;--der:#5a4fb3;--na:#9a2c2c}
 *{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
 header{padding:18px max(3vw,14px) 10px}h1{font-size:24px;margin:0 0 4px}header p{margin:0;color:var(--mut);max-width:90ch;font-size:14px}
 main{display:grid;grid-template-columns:260px minmax(0,1fr);gap:14px;padding:10px max(3vw,14px) 30px}
@@ -11,8 +11,8 @@ main{display:grid;grid-template-columns:260px minmax(0,1fr);gap:14px;padding:10p
 #list button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--ln);background:none;color:inherit;font:inherit;padding:9px 12px;cursor:pointer;min-height:44px}
 #list button[aria-current=true]{background:light-dark(#e8edf8,#232a47)}#list small{display:block;color:var(--mut);font-size:12.5px}
 section.card{padding:14px 16px;margin-bottom:14px}h2{font-size:18px;margin:0 0 8px}h3{font-size:15px;margin:12px 0 6px}
-.tag{display:inline-block;font:600 11px system-ui;padding:1px 6px;border-radius:8px;color:#fff;vertical-align:1px;margin-left:6px}
-.REC{background:var(--rec)}.SET{background:var(--set)}.DER{background:var(--der)}.NA{background:var(--na)}.OR{background:var(--or)}
+.tag{display:inline-block;flex:none;white-space:nowrap;font:600 11px system-ui;padding:1px 6px;border-radius:8px;color:#fff;vertical-align:1px;margin-left:6px}
+.REC{background:var(--rec)}.SET{background:var(--set)}.DER{background:var(--der)}.NA{background:var(--na)}.OR{background:var(--or)}.INF{background:var(--inf)}
 table{border-collapse:collapse;width:100%;font-size:14px}td,th{border-bottom:1px solid var(--ln);padding:5px 6px;text-align:left;vertical-align:top}th{color:var(--mut);font-weight:600;width:34%}
 .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .fig{position:relative;height:340px}.fig svg{position:absolute;inset:0;width:100%;height:100%}
@@ -25,14 +25,14 @@ table{border-collapse:collapse;width:100%;font-size:14px}td,th{border-bottom:1px
 </style></head><body>
 <header><h1>Batch replay: recipe and recorded controller curve</h1>
 <p>Historical replay of recorded data from the plant's batch database, offline. It is not a live view, not a forecast and not a control tool. Labels show where each value comes from:
-<span class="tag REC">RECORDED</span> controller log or batch record, <span class="tag SET">SET</span> recipe as set (not confirmed dispensing), <span class="tag DER">DERIVED</span> computed here, <span class="tag NA">UNAVAILABLE</span> not in the data.</p></header>
+<span class="tag REC">RECORDED</span> controller log or batch record, <span class="tag SET">SET</span> recipe as set (not confirmed dispensing), <span class="tag DER">DERIVED</span> computed here, <span class="tag INF">INFERRED</span> placed by an assumption stated beside it, <span class="tag OR">ORACLE</span> uses recorded future values, <span class="tag NA">UNAVAILABLE</span> not in the data.</p></header>
 <main><nav id="list" class="card" aria-label="Batches"></nav><div id="view"></div></main>
 <script>
 {
 const DATA=/*__DATA__*/null;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const tag=k=>`<span class="tag ${k}">${{REC:'RECORDED',SET:'SET',DER:'DERIVED',NA:'UNAVAILABLE',OR:'ORACLE'}[k]}</span>`;
-let showModel=false;
+const tag=k=>`<span class="tag ${k}">${{REC:'RECORDED',SET:'SET',DER:'DERIVED',NA:'UNAVAILABLE',OR:'ORACLE',INF:'INFERRED'}[k]}</span>`;
+let showModel=false,showPlan=false;
 const fmt=(v,u,d=1)=>v==null?'<span class="note">not recorded</span>':`${Number(v).toLocaleString('en',{maximumFractionDigits:d})}${u?' '+u:''}`;
 // Plant local times are shown as written in the data, independent of the viewer's time zone.
 const clock=(base,min)=>{const t=new Date(Date.parse(base.slice(0,19).replace(' ','T')+'Z')+min*60000);return t.toISOString().slice(5,16).replace('T',' ')};
@@ -62,17 +62,31 @@ function show(i){
   <section class="card"><h2>Recorded controller curve ${tag('REC')}</h2>
    <div class="leg"><span><i style="background:var(--t)"></i>Bath temperature (channel 1)</span><span><i style="background:var(--sp)"></i>Temperature setpoint (channel 25)</span><span><i style="background:var(--lv)"></i>Level (channel 10, unit unconfirmed)</span>${b.channels_present.Q?'<span><i style="background:var(--q)"></i>Inflow (channel 11, unit unconfirmed)</span>':''}<span>Shaded: before the recorded batch start</span></div>
    <label class="note" style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="mod" ${showModel?'checked':''} ${b.series.M.some(v=>v!=null)?'':'disabled'}> Show thermal model response ${tag('OR')} <span><i style="display:inline-block;width:14px;border-top:2px dashed var(--m);vertical-align:4px"></i> retrospective: the earlier identified model (type ${esc(b.model_type??'n/a')}) driven by the <b>recorded</b> setpoint, including its future values. Not a forecast. Hidden where the setpoint is 0.</span></label>
+   <label class="note" style="display:flex;gap:8px;align-items:center;margin:0 0 6px"><input type="checkbox" id="plan" ${showPlan?'checked':''} ${b.program&&b.program.programs.some(p=>p.time>0)?'':'disabled'}> Show planned program boundaries ${tag('INF')} <span>program times added from the recorded batch start; ignores waits, holds and manual changes, so it is the plan, not when steps ran.</span></label>
    <div class="fig"><svg id="ch" role="img" aria-label="Recorded temperature and setpoint"></svg></div>
    <div class="ctl"><button id="play" type="button">Play</button><input id="slider" type="range" min="0" max="${s.minute.length-1}" value="${pos}" aria-label="Replay position"><span id="clk" class="num"></span></div>
    <div class="read" id="read"></div>
    <p class="note">Values are the last controller update in each minute (zero-order hold). Channel meanings for level and inflow, and their units, need plant confirmation. A setpoint of 0 is shown as recorded; it probably means temperature control is off (for example during fill or drain), but this is unconfirmed.${b.channels_present.Q?'':' Inflow (channel 11) has no values for this batch.'}</p></section>
   <section class="card"><h2>Recipe as set ${tag('SET')}</h2><p class="note">Set amounts from the recipe system, grouped by step in recorded order. Step order does not show when a product was added; actual dosing times are not in the data.</p>${rec}</section>
+  ${progSection(b)}
   <section class="card"><h2>Not available in this data ${tag('NA')}</h2><table>${DATA.unavailable.map(([k,v])=>`<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table></section>`;
   document.getElementById('slider').addEventListener('input',e=>{pos=+e.target.value;draw()});
   document.getElementById('mod').addEventListener('change',e=>{showModel=e.target.checked;draw()});
+  document.getElementById('plan').addEventListener('change',e=>{showPlan=e.target.checked;draw()});
   document.getElementById('play').addEventListener('click',()=>timer?stop():play());
   new ResizeObserver(draw).observe(document.querySelector('.fig'));
   draw();
+}
+function progSection(b){
+  const p=b.program;
+  if(!p)return `<section class="card"><h2>Machine program ${tag('REC')}</h2><p class="note">No program record for this batch.</p></section>`;
+  let cum=0;const rows=p.programs.map(x=>{const st=cum;if(x.time>0)cum+=x.time;return `<tr><td>${esc(x.index)}</td><td>${esc(x.number??'')}</td><td class="num">${x.time==null?'':esc(x.time)}</td><td class="num">${x.time>0?'+'+st+' to +'+cum:''}</td><td class="num">${p.steps.filter(s=>s.prog===x.index).length}</td></tr>`}).join('');
+  const steps=p.programs.map(x=>{const ss=p.steps.filter(s=>s.prog===x.index);if(!ss.length)return '';return `<details><summary>Program ${esc(x.index)} (${esc(x.number??'no number')}): ${ss.length} steps</summary><table><thead><tr><th style="width:auto">Step idx</th><th>Line</th><th>Window</th><th>Function group / number</th><th class="num">Theoretical time</th><th class="num">Max time</th><th>Sync in / out</th></tr></thead><tbody>${ss.map(t=>`<tr><td>${t.idx}</td><td>${t.line}</td><td>${t.window}</td><td>${t.fgroup} / ${t.fnum}</td><td class="num">${t.theo}</td><td class="num">${t.maxt}</td><td>${t.insync} / ${t.outsync}</td></tr>`).join('')}</tbody></table></details>`}).join('');
+  return `<section class="card"><h2>Machine program</h2>
+  <p class="note">${tag('REC')} Program numbers, stored program times and the step skeleton, as stored in the batch's program record (extracted earlier from its XML). Program last changed: ${esc(String(p.last_change).slice(0,16))} (plant clock, timezone unconfirmed). ${p.n_steps} steps.</p>
+  <p class="note">${tag('INF')} Program times are read as minutes, because their sum matches the planned time (SetTime) in most batches. The planned window column adds them from the recorded batch start. ${tag('NA')} Step parameters such as target temperatures, and the meaning of function numbers, are not decoded. The order in which steps ran is not confirmed.</p>
+  <table><thead><tr><th style="width:auto">Program</th><th>Number</th><th class="num">Stored time</th><th class="num">Planned window, min from start ${tag('INF')}</th><th class="num">Steps</th></tr></thead><tbody>${rows}</tbody></table>
+  <h3>Steps (as stored, undecoded) ${tag('REC')}</h3>${steps}</section>`;
 }
 function play(){const n=cur.series.minute.length;const step=Math.max(1,Math.round(n/600));timer=setInterval(()=>{pos=Math.min(n-1,pos+step);document.getElementById('slider').value=pos;draw();if(pos>=n-1)stop()},40);document.getElementById('play').textContent='Pause'}
 function stop(){if(timer)clearInterval(timer);timer=null;const p=document.getElementById('play');if(p)p.textContent='Play'}
@@ -90,9 +104,11 @@ function draw(){
   g+=`<text x="${W-pr+6}" y="${pt+10}" font-size="11" fill="currentColor" fill-opacity=".7">level</text><text x="8" y="${pt+10}" font-size="11" fill="currentColor" fill-opacity=".7">°C</text>`;
   const shade=start>x0?`<rect x="${pl}" y="${pt}" width="${Math.max(0,X(Math.min(start,x1))-pl)}" height="${H-pt-pb}" fill="currentColor" fill-opacity=".06"/>`:'';
   const mk=(m,l)=>m>=x0&&m<=x1?`<line x1="${X(m)}" x2="${X(m)}" y1="${pt}" y2="${H-pb}" stroke="currentColor" stroke-opacity=".5" stroke-dasharray="4 3"/><text x="${X(m)+4}" y="${pt+12}" font-size="11" fill="currentColor">${l}</text>`:'';
+  let plan='';
+  if(showPlan&&cur.program){let cum=start;for(const x of cur.program.programs){if(!(x.time>0))continue;cum+=x.time;if(cum>=x0&&cum<=x1)plan+=`<line x1="${X(cum)}" x2="${X(cum)}" y1="${pt}" y2="${H-pb}" stroke="var(--inf)" stroke-width="1.2" stroke-dasharray="2 3"/><text x="${X(cum)-3}" y="${H-pb-4}" text-anchor="end" font-size="10.5" fill="var(--inf)">P${x.index} end</text>`}}
   const c=M[pos];
   svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
-  svg.innerHTML=g+shade+mk(start,'start')+mk(fin,'finish')+
+  svg.innerHTML=g+shade+plan+mk(start,'start')+mk(fin,'finish')+
    `<path d="${path(s.L,YL)}" fill="none" stroke="var(--lv)" stroke-width="1.2" stroke-opacity=".7"/>`+
    (cur.channels_present.Q?`<path d="${path(s.Q,YL)}" fill="none" stroke="var(--q)" stroke-width="1.2" stroke-opacity=".7"/>`:'')+
    (showModel?`<path d="${path(s.M,Y)}" fill="none" stroke="var(--m)" stroke-width="1.6" stroke-dasharray="5 3"/>`:'')+`<path d="${path(s.SP,Y)}" fill="none" stroke="var(--sp)" stroke-width="1.8"/><path d="${path(s.T,Y)}" fill="none" stroke="var(--t)" stroke-width="1.8"/>`+

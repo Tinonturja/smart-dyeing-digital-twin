@@ -5,7 +5,7 @@
 | t_Batch | c_ProductionId | Batch key | Unique in the export (checked) |
 | | c_MachineId | Machine | Recorded |
 | | c_LoadedDT, c_StartedDT, c_FinishedDT | Load, start, finish (plant local time) | Recorded; timezone inferred from log alignment |
-| | c_BatchTime, c_SetTime, c_StopTime, c_IdleTime | Durations in seconds | Recorded; the meaning of SetTime is unconfirmed |
+| | c_BatchTime, c_SetTime, c_StopTime, c_IdleTime | Durations in seconds | Recorded; SetTime matches the sum of the program's stored times in most batches, so it is probably the planned program time (plant to confirm) |
 | | c_NumOfAdditions | Count of additions | Recorded count only; no addition times |
 | | c_Text01, c_Text04, c_Text05, c_Text06, c_Text09 | Buyer, process name, lot, fabric text, colour name | Free text; meaning read from content |
 | t_BatchPrepProducts | step, sub-step, sequence, product, amount, unit, concentration, product type | Recipe as set | Set amounts, not dispensed amounts; order is not dosing time |

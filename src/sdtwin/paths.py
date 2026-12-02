@@ -31,6 +31,7 @@ def _path(env, key):
 PARQUET = _path("SDT_PROJECT_DATA", "parquet")
 SERIES = _path("SDT_SERIES", "series")
 PARSE = _path("SDT_PARSE", "parse")
+PROGRAM = _path("SDT_PROGRAM", "program")      # step table extracted earlier from the program XML
 
 # Controller log clock: log timestamps are UTC unix seconds; t_Batch datetimes are
 # plant local time. The offset below was observed (not assumed) on the linked

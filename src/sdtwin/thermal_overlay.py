@@ -11,7 +11,11 @@ Baselines on identical minutes:
     ideal   T_hat[k] = SP[k]
     delay1  T_hat[k] = SP[k-1]
     lag1    first-order lag, tau = 1 min, no dead time, no rate limits, no fitting
-Simulation restarts from the recorded temperature after any gap (missing T or SP).
+Segmentation follows the earlier locked protocol (Phase 4B, deviation D1): the setpoint is forward/back
+filled, a setpoint <= 5 degC means no active setpoint, and the simulation restarts from the measured
+temperature at the first valid minute of each active-setpoint segment of 10+ minutes. That first minute
+is not scored. An earlier version of this module ran through inactive periods without restarting; that
+inflated errors on machine types with frequent setpoint-off periods (see docs/THERMAL_EVALUATION.md).
 """
 import json
 from pathlib import Path
@@ -31,22 +35,53 @@ def fopdt(T0, SP, tau, d, rh, rc):
     return out
 
 
+ACTIVE_SP = 5.0     # degC; at or below this the setpoint is treated as inactive (protocol D1)
+MIN_SEG = 10        # minutes
+
+
 def segments(valid):
     """Start/end indices of contiguous True runs."""
     v = np.asarray(valid, bool); edges = np.flatnonzero(np.diff(np.r_[0, v.astype(int), 0]))
     return list(zip(edges[::2], edges[1::2]))
 
 
+def active_segments(T, SP):
+    """Protocol segments: (first valid-T index, end) of each active-setpoint run with >= MIN_SEG minutes."""
+    out = []
+    for a, b in segments(SP > ACTIVE_SP):
+        ok = np.flatnonzero(~np.isnan(T[a:b]))
+        if len(ok) and b - (a + ok[0]) >= MIN_SEG:
+            out.append((a + ok[0], b))
+    return out
+
+
+def stages(SP):
+    """Protocol stage labels from setpoint shape only: 1 heat, 2 hold, 3 cool, 0 other.
+    Uses a centred +-5 min window, so it is a retrospective label, not available in real time."""
+    sp = np.asarray(SP, float); n = len(sp); d = np.full(n, np.nan)
+    if n > 10:
+        d[5:n - 5] = sp[10:] - sp[:n - 10]
+    s = np.zeros(n, np.int8)
+    s[d > 2] = 1; s[d < -2] = 3; s[(np.abs(d) <= 0.5) & (sp >= 40)] = 2
+    return s
+
+
+def prepare_sp(SP):
+    return pd.Series(np.asarray(SP, float)).ffill().bfill().to_numpy()
+
+
 def simulate(T, SP, tau, d, rh, rc):
-    """m2a and baselines over a whole window; NaN where inputs are missing."""
-    T = np.asarray(T, float); SP = np.asarray(SP, float); n = len(T)
+    """m2a and baselines per protocol segment; NaN outside segments and at each segment's first minute."""
+    T = np.asarray(T, float); SP = prepare_sp(SP); n = len(T)
     res = {k: np.full(n, np.nan) for k in ("m2a", "ideal", "delay1", "lag1")}
-    for s, e in segments(~np.isnan(T) & ~np.isnan(SP)):
-        t, sp = T[s:e], SP[s:e]
-        res["m2a"][s:e] = fopdt(t[0], sp, tau, d, rh, rc)
-        res["lag1"][s:e] = fopdt(t[0], sp, 1.0, 0, 1e9, 1e9)
-        res["ideal"][s:e] = sp
-        dl = np.r_[t[0], sp[:-1]]; res["delay1"][s:e] = dl
+    for s0, e in active_segments(T, SP):
+        sp = SP[s0:e]
+        res["m2a"][s0:e] = fopdt(T[s0], sp, tau, d, rh, rc)
+        res["lag1"][s0:e] = fopdt(T[s0], sp, 1.0, 0, 1e9, 1e9)
+        res["ideal"][s0:e] = sp
+        res["delay1"][s0:e] = np.r_[T[s0], sp[:-1]]
+        for k in res:
+            res[k][s0] = np.nan
     return res
 
 

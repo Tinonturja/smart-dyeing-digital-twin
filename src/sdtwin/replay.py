@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import paths, sources, recipe
+from . import paths, sources, recipe, program
 from .thermal_overlay import Params, simulate
 
 PRE_MIN, POST_MIN = 60, 15
@@ -19,7 +19,8 @@ PRE_MIN, POST_MIN = 60, 15
 UNAVAILABLE = [
     ["pH", "No pH channel in the decoded log channels or the consumption channels; batch notes hold only a fixed 'Required pH' instruction"],
     ["Actual dosing times and amounts", "Recipe gives set amounts and step order only; no dispense or addition timestamps decoded"],
-    ["Machine program steps", "Program XML (t_BatchLoadableInfo) not decoded; parameter meanings unconfirmed by the plant"],
+    ["Program step parameters", "Step targets (e.g. temperatures) and function-number meanings are not decoded; only the step skeleton and times are shown"],
+    ["When each program step actually ran", "Not recorded as such; planned boundaries are inferred from program times"],
     ["Steam and power per batch", "Plant report steam is water x a fixed factor; no metered steam in this replay"],
     ["Final shade or colour measurement", "No spectrophotometer, dE or lab-to-bulk values in the data"],
     ["Bath concentration, exhaustion, fixation", "Not measured"],
@@ -39,6 +40,7 @@ def bundle(pids, rows):
     ser = sources.series_for(pids)
     off = pd.Timedelta(hours=paths.LOCAL_UTC_OFFSET_HOURS)
     P = Params()
+    progS, progM = program.load(pids)
     out = []
     for pid in pids:
         r = rows.loc[pid]
@@ -84,6 +86,7 @@ def bundle(pids, rows):
             "model_type": mt, "model_params": prm,
             "channels_present": {k: bool(w[k].notna().any()) for k in ("T", "SP", "L", "Q")},
             "recipe": recipe.steps(g),
+            "program": program.for_batch(pid, progS, progM) if len(progM) else None,
         })
     return out
 

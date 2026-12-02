@@ -1,75 +1,93 @@
 """Exploratory, retrospective (ORACLE-input) comparison of the thermal model with simple baselines.
 
-Every method is driven by the RECORDED setpoint over the batch window, so this measures how well each
-reproduces the recorded bath temperature given the setpoint that actually happened. It is not a forecast.
-The cohort month was already inspected in earlier work, so results are exploratory.
+All methods are driven by the RECORDED setpoint, so this measures how well each reproduces the recorded
+bath temperature given the setpoint that actually happened. It is not a forecast. The cohort month was
+already inspected in earlier work, so results are exploratory.
 
-Scored minutes: inside the batch window, T and SP present, SP > 0 (SP = 0 is taken to mean temperature
-control off; unconfirmed). Classes by setpoint only: 'SP changed in last 10 min' and 'SP steady 10+ min'.
+Protocol alignment with the earlier Phase 4B evaluation: same model (m2a per machine type), same
+machine-to-type mapping, same segmentation (restart per active-setpoint segment, SP <= 5 inactive,
+segments >= 10 min, first minute unscored) and same stage labels. Differences: the window here is the
+batch window (start to finish from the batch record), and the cohort is the linked batches of one month.
 Usage: python -m sdtwin.thermal_eval --cohort 2026-06
-Writes restricted/eval/<cohort>_thermal_{perbatch.parquet,summary.json}.
+Writes restricted/eval/<cohort>_thermal_perbatch.parquet (one row per batch x stage) and _summary.json.
 """
 import argparse, glob, json
 import numpy as np
 import pandas as pd
 
 from . import paths
-from .thermal_overlay import Params, simulate
+from .thermal_overlay import Params, simulate, stages, prepare_sp
 
 METHODS = ["m2a", "lag1", "delay1", "ideal"]
+STAGE = {0: "other", 1: "heat", 2: "hold", 3: "cool"}
+MIN_BATCHES_FOR_CI = 30
 
 
 def run(cohort):
     J = pd.read_parquet(paths.OUT / "linkage" / f"{cohort}_rows.parquet")
     J = J[J.linked_full].set_index("c_ProductionId")
     J["end_minute"] = J.batch_start_minute + (J.c_FinishedDT - J.c_StartedDT).dt.total_seconds() / 60
-    P = Params(); rows = []; nomodel = 0
+    P = Params(); rows = []; skipped = {"no_model_for_machine": 0, "no_scored_minutes": 0}
     for f in sorted(glob.glob(str(paths.SERIES / "rg_*.parquet"))):
         s = pd.read_parquet(f, columns=["pid", "minute", "T", "SP"]); s = s[s.pid.isin(J.index)]
         for pid, g in s.groupby("pid"):
             r = J.loc[pid]; mt, p = P.for_machine(r.c_MachineId)
             if p is None:
-                nomodel += 1; continue
+                skipped["no_model_for_machine"] += 1; continue
             g = g[(g.minute >= np.floor(r.batch_start_minute)) & (g.minute <= r.end_minute)].sort_values("minute")
-            T, SP = g["T"].to_numpy(float), g.SP.to_numpy(float)
-            if len(T) < 2:
-                continue
-            sim = simulate(T, SP, **p)
-            chg = pd.Series(SP).diff().ne(0).rolling(10, min_periods=1).max().astype(bool).to_numpy()
-            ok = ~np.isnan(T) & ~np.isnan(SP) & (SP > 0)
-            for cls, m in (("all", ok), ("sp_changed_10min", ok & chg), ("sp_steady_10min", ok & ~chg)):
-                if m.sum() == 0:
-                    continue
-                row = dict(pid=pid, machine=r.c_MachineId, mtype=mt, cls=cls, n=int(m.sum()))
-                for k in METHODS:
-                    row[f"sae_{k}"] = float(np.abs(sim[k][m] - T[m]).sum())
-                rows.append(row)
-    return pd.DataFrame(rows), nomodel
+            T = g["T"].to_numpy(float); SP = g.SP.to_numpy(float)
+            T[(T < 0) | (T > 140)] = np.nan; SP[(SP < 0) | (SP > 140)] = np.nan       # protocol range filter
+            if len(T) < 11:
+                skipped["no_scored_minutes"] += 1; continue
+            sim = simulate(T, SP, **p); st = stages(prepare_sp(SP))
+            scored = ~np.isnan(sim["m2a"]) & ~np.isnan(T); added = False
+            for code, name in STAGE.items():
+                m = scored & (st == code)
+                if m.any():
+                    rows.append(dict(pid=pid, machine=r.c_MachineId, mtype=mt, stage=name, n=int(m.sum()),
+                                     **{f"sae_{k}": float(np.abs(sim[k][m] - T[m]).sum()) for k in METHODS}))
+                    added = True
+            if not added:
+                skipped["no_scored_minutes"] += 1
+    return pd.DataFrame(rows), skipped
 
 
-def summarise(D, nomodel, B=1000, seed=0):
-    rng = np.random.default_rng(seed); out = {"note": "ORACLE input (recorded setpoint); exploratory; MAE in degC on identical minutes",
-                                              "batches_without_model_for_machine": nomodel}
-    for cls, g in D.groupby("cls"):
-        g = g.reset_index(drop=True); n = g.n.sum()
-        res = {"batches": int(len(g)), "minutes": int(n)}
-        for k in METHODS:
-            res[f"mae_{k}"] = round(g[f"sae_{k}"].sum() / n, 3)
-        idx = rng.integers(0, len(g), size=(B, len(g)))
-        nn = g.n.to_numpy()[idx].sum(1)
-        for k in ("lag1", "delay1", "ideal"):
-            diff = (g.sae_m2a.to_numpy()[idx].sum(1) - g[f"sae_{k}"].to_numpy()[idx].sum(1)) / nn
-            res[f"m2a_minus_{k}_ci95"] = [round(float(np.percentile(diff, 2.5)), 3), round(float(np.percentile(diff, 97.5)), 3)]
-        by = g.groupby("mtype").agg(batches=("pid", "size"), minutes=("n", "sum"), **{f"s_{k}": (f"sae_{k}", "sum") for k in METHODS})
-        res["by_machine_type"] = {mt: {"batches": int(v.batches), **{f"mae_{k}": round(v[f's_{k}'] / v.minutes, 3) for k in METHODS}} for mt, v in by.iterrows()}
-        out[cls] = res
+def _boot(g, a, b, B, rng):
+    idx = rng.integers(0, len(g), size=(B, len(g)))
+    n = g.n.to_numpy()[idx].sum(1)
+    d = (g[f"sae_{a}"].to_numpy()[idx].sum(1) - g[f"sae_{b}"].to_numpy()[idx].sum(1)) / n
+    return [round(float(np.percentile(d, 2.5)), 3), round(float(np.percentile(d, 97.5)), 3)]
+
+
+def block(g, B, rng):
+    out = {"batches": int(g.pid.nunique()), "minutes": int(g.n.sum())}
+    for k in METHODS:
+        out[f"mae_{k}"] = round(g[f"sae_{k}"].sum() / g.n.sum(), 3)
+    if out["batches"] >= MIN_BATCHES_FOR_CI:
+        bb = g.groupby("pid")[["n"] + [f"sae_{k}" for k in METHODS]].sum().reset_index()
+        out["m2a_minus_ideal_ci95"] = _boot(bb, "m2a", "ideal", B, rng)
+        out["m2a_minus_lag1_ci95"] = _boot(bb, "m2a", "lag1", B, rng)
+    else:
+        out["ci"] = f"not computed (fewer than {MIN_BATCHES_FOR_CI} batches)"
     return out
+
+
+def summarise(D, skipped, B=1000, seed=0):
+    rng = np.random.default_rng(seed)
+    S = {"note": "ORACLE input (recorded setpoint); retrospective; exploratory; MAE degC on identical minutes; "
+                 "CIs are batch-bootstrap 95% intervals of the MAE difference", "skipped": skipped,
+         "pooled": {}, "by_machine_type": {}}
+    for st, g in D.groupby("stage"):
+        S["pooled"][st] = block(g, B, rng)
+    for (mt, st), g in D.groupby(["mtype", "stage"]):
+        S["by_machine_type"].setdefault(mt, {})[st] = block(g, B, rng)
+    return S
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("--cohort", default="2026-06"); a = ap.parse_args()
-    D, nomodel = run(a.cohort)
+    D, skipped = run(a.cohort)
     o = paths.OUT / "eval"; o.mkdir(parents=True, exist_ok=True)
     D.to_parquet(o / f"{a.cohort}_thermal_perbatch.parquet", index=False)
-    S = summarise(D, nomodel); (o / f"{a.cohort}_thermal_summary.json").write_text(json.dumps(S, indent=1))
-    print(json.dumps({k: (v if k in ("note", "batches_without_model_for_machine") else {kk: vv for kk, vv in v.items() if kk != "by_machine_type"}) for k, v in S.items()}, indent=1))
+    S = summarise(D, skipped); (o / f"{a.cohort}_thermal_summary.json").write_text(json.dumps(S, indent=1))
+    print(json.dumps({"skipped": S["skipped"], "pooled": S["pooled"]}, indent=1))
