@@ -24,6 +24,10 @@ shown per machine type when it has 30 or more batches.
 **Reconciliation.** `tools/reconcile_phase4b.py` recomputes the earlier stored per-batch results on the
 same batches. It should reproduce them exactly when the restart rule is applied.
 
+**Run record.** `tools/eval_record.py` writes the code commit, input hashes, split, rules and an
+exclusion ledger (minutes filtered, filled, inactive, dropped, restarts) for each run, and can check
+that a re-run reproduces an earlier output exactly.
+
 **Correction history.** An earlier version did not restart at each active segment. The simulated state
 drifted during setpoint-off periods, which inflated errors on some machine types. Fixed and tested
 (`tests/test_thermal_overlay.py`).
