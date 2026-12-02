@@ -24,9 +24,12 @@ STAGE = {0: "other", 1: "heat", 2: "hold", 3: "cool"}
 MIN_BATCHES_FOR_CI = 30
 
 
-def run(cohort):
+def run(cohort, min_seg=10, restart=True, shift_min=0.0, exclude=None):
+    """shift_min moves the batch window (start and end) by that many minutes; exclude is an optional set of
+    (pid, minute) pairs left unscored (for example gap-affected minutes). Both are for sensitivity only."""
     J = pd.read_parquet(paths.OUT / "linkage" / f"{cohort}_rows.parquet")
     J = J[J.linked_full].set_index("c_ProductionId")
+    J["batch_start_minute"] = J.batch_start_minute + shift_min
     J["end_minute"] = J.batch_start_minute + (J.c_FinishedDT - J.c_StartedDT).dt.total_seconds() / 60
     P = Params(); rows = []; audit = []; skipped = {"no_model_for_machine": 0, "no_scored_minutes": 0}
     seen = set()
@@ -45,12 +48,14 @@ def run(cohort):
             T[(T < 0) | (T > 140)] = np.nan; SP[(SP < 0) | (SP > 140)] = np.nan       # protocol range filter
             if len(T) < 11:
                 skipped["no_scored_minutes"] += 1; audit.append({**a, "excluded": "window_under_11_min"}); continue
-            spf = prepare_sp(SP); runs = segments(spf > ACTIVE_SP); segs = active_segments(T, spf)
+            spf = prepare_sp(SP); runs = segments(spf > ACTIVE_SP); segs = active_segments(T, spf, min_seg)
             a.update(SP_filled=int(np.isnan(SP).sum()), SP_inactive=int((spf <= ACTIVE_SP).sum()),
                      active_runs=len(runs), runs_dropped_short=len(runs) - len(segs), restarts=len(segs),
                      restart_minutes_unscored=len(segs))
-            sim = simulate(T, SP, **p); st = stages(spf)
+            sim = simulate(T, SP, **p, min_seg=min_seg, restart=restart); st = stages(spf)
             scored = ~np.isnan(sim["m2a"]) & ~np.isnan(T); added = False
+            if exclude is not None:
+                scored &= ~np.isin(g.minute.to_numpy(), exclude.get(pid, []))
             a.update(in_segment_T_missing=int((~np.isnan(sim["m2a"]) & np.isnan(T)).sum()), scored=int(scored.sum()))
             for code, name in STAGE.items():
                 m = scored & (st == code)

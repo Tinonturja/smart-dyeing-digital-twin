@@ -45,12 +45,12 @@ def segments(valid):
     return list(zip(edges[::2], edges[1::2]))
 
 
-def active_segments(T, SP):
-    """Protocol segments: (first valid-T index, end) of each active-setpoint run with >= MIN_SEG minutes."""
+def active_segments(T, SP, min_seg=MIN_SEG):
+    """Protocol segments: (first valid-T index, end) of each active-setpoint run with >= min_seg minutes."""
     out = []
     for a, b in segments(SP > ACTIVE_SP):
         ok = np.flatnonzero(~np.isnan(T[a:b]))
-        if len(ok) and b - (a + ok[0]) >= MIN_SEG:
+        if len(ok) and b - (a + ok[0]) >= min_seg:
             out.append((a + ok[0], b))
     return out
 
@@ -70,13 +70,34 @@ def prepare_sp(SP):
     return pd.Series(np.asarray(SP, float)).ffill().bfill().to_numpy()
 
 
-def simulate(T, SP, tau, d, rh, rc):
-    """m2a and baselines per protocol segment; NaN outside segments and at each segment's first minute."""
+def fopdt_hold(T0, SP, tau, d, rh, rc):
+    """As fopdt, but the state is held (not driven) when the delayed setpoint is inactive (<= ACTIVE_SP)."""
+    a = 1 - np.exp(-1.0 / tau)
+    n = len(SP); out = np.empty(n); x = float(T0); out[0] = x
+    for k in range(n - 1):
+        tgt = SP[max(k - int(d), 0)]
+        if tgt > ACTIVE_SP:
+            x = x + float(np.clip((tgt - x) * a, -rc, rh))
+        out[k + 1] = x
+    return out
+
+
+def simulate(T, SP, tau, d, rh, rc, min_seg=MIN_SEG, restart=True):
+    """m2a and baselines per protocol segment; NaN outside segments and at each segment's first minute.
+
+    Initialisation: with restart=True (protocol) every method starts from the observed temperature at the
+    first valid minute of each segment. With restart=False (sensitivity only) m2a is initialised once,
+    from the observed temperature at the first scored segment start, and runs on through setpoint-off
+    periods with its state held; it is scored on the same minutes as the protocol run."""
     T = np.asarray(T, float); SP = prepare_sp(SP); n = len(T)
     res = {k: np.full(n, np.nan) for k in ("m2a", "ideal", "delay1", "lag1")}
-    for s0, e in active_segments(T, SP):
+    segs = active_segments(T, SP, min_seg)
+    if not restart and segs:
+        s_first = segs[0][0]; free = np.full(n, np.nan)
+        free[s_first:] = fopdt_hold(T[s_first], SP[s_first:], tau, d, rh, rc)
+    for s0, e in segs:
         sp = SP[s0:e]
-        res["m2a"][s0:e] = fopdt(T[s0], sp, tau, d, rh, rc)
+        res["m2a"][s0:e] = fopdt(T[s0], sp, tau, d, rh, rc) if restart else free[s0:e]
         res["lag1"][s0:e] = fopdt(T[s0], sp, 1.0, 0, 1e9, 1e9)
         res["ideal"][s0:e] = sp
         res["delay1"][s0:e] = np.r_[T[s0], sp[:-1]]
