@@ -16,3 +16,11 @@ ends within 15 minutes of the recorded finish.
 Do not assume log minute 0 is the batch start. Use the per-batch `batch_start_minute` from linkage.
 
 Unconfirmed: the plant's timezone setting for each field, and why some logs start at loading.
+
+## Independent checks
+
+- For logs that start at loading, the batch start computed from the batch record can be compared with
+  the first sign of activity in the log (level rising or the setpoint changing). The two should
+  coincide within a few minutes.
+- A log record that carries the lot text at the batch start gives a second, independent anchor where
+  it is present.

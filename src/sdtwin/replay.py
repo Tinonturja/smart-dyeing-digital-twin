@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from . import paths, sources, recipe
+from .thermal_overlay import Params, simulate
 
 PRE_MIN, POST_MIN = 60, 15
 
@@ -37,6 +38,7 @@ def bundle(pids, rows):
     weights = recipe.derived_weights(lines)
     ser = sources.series_for(pids)
     off = pd.Timedelta(hours=paths.LOCAL_UTC_OFFSET_HOURS)
+    P = Params()
     out = []
     for pid in pids:
         r = rows.loc[pid]
@@ -49,6 +51,17 @@ def bundle(pids, rows):
         m1 = int(np.ceil(r.batch_start_minute + dur)) + POST_MIN
         w = s[(s.minute >= m0) & (s.minute <= m1)]
         heat = bool((w.SP >= 60).any())
+        # ORACLE overlay: thermal model driven by the recorded setpoint, from the batch start onward.
+        mt, prm = P.for_machine(r.c_MachineId)
+        model = [None] * len(w)
+        if prm is not None:
+            run_ = (w.minute >= np.floor(r.batch_start_minute)).to_numpy()
+            sim = simulate(w["T"].to_numpy(float)[run_], w.SP.to_numpy(float)[run_], **prm)["m2a"]
+            k0 = int(np.argmax(run_)) if run_.any() else len(w)
+            spw = w.SP.to_numpy(float)
+            for i, v in enumerate(sim):
+                # hidden where SP = 0 (taken as control off, unconfirmed); those minutes are not scored either
+                model[k0 + i] = None if np.isnan(v) or not spw[k0 + i] > 0 else round(float(v), 1)
         g = lines[lines.c_ProductionId == pid]
         wt = weights.loc[pid] if pid in weights.index else None
         num = lambda v, k=1: None if v is None or pd.isna(v) else round(float(v), k)
@@ -67,7 +80,8 @@ def bundle(pids, rows):
             "has_heating": heat,
             "series": {"minute": w.minute.astype(int).tolist(),
                        "T": [num(v) for v in w["T"]], "SP": [num(v) for v in w.SP],
-                       "L": [num(v, 0) for v in w.L], "Q": [num(v, 1) for v in w.Q]},
+                       "L": [num(v, 0) for v in w.L], "Q": [num(v, 1) for v in w.Q], "M": model},
+            "model_type": mt, "model_params": prm,
             "channels_present": {k: bool(w[k].notna().any()) for k in ("T", "SP", "L", "Q")},
             "recipe": recipe.steps(g),
         })

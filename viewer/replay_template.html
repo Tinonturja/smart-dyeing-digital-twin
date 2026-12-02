@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Batch replay (offline)</title>
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#f4f5f8,#0f1220);--card:light-dark(#fff,#181c2e);--ink:light-dark(#15181e,#e7e9f1);--mut:light-dark(#5a6070,#9aa1b5);--ln:light-dark(#dcdfe7,#2b3049);--t:#d1452f;--sp:#2f6fd1;--lv:#2a9d8f;--q:#8e5bd1;--rec:#1f7a4d;--set:#8a5a00;--der:#5a4fb3;--na:#9a2c2c}
+:root{color-scheme:light dark;--bg:light-dark(#f4f5f8,#0f1220);--card:light-dark(#fff,#181c2e);--ink:light-dark(#15181e,#e7e9f1);--mut:light-dark(#5a6070,#9aa1b5);--ln:light-dark(#dcdfe7,#2b3049);--t:#d1452f;--sp:#2f6fd1;--lv:#2a9d8f;--q:#8e5bd1;--m:#e08a00;--or:#b35a00;--rec:#1f7a4d;--set:#8a5a00;--der:#5a4fb3;--na:#9a2c2c}
 *{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
 header{padding:18px max(3vw,14px) 10px}h1{font-size:24px;margin:0 0 4px}header p{margin:0;color:var(--mut);max-width:90ch;font-size:14px}
 main{display:grid;grid-template-columns:260px minmax(0,1fr);gap:14px;padding:10px max(3vw,14px) 30px}
@@ -12,7 +12,7 @@ main{display:grid;grid-template-columns:260px minmax(0,1fr);gap:14px;padding:10p
 #list button[aria-current=true]{background:light-dark(#e8edf8,#232a47)}#list small{display:block;color:var(--mut);font-size:12.5px}
 section.card{padding:14px 16px;margin-bottom:14px}h2{font-size:18px;margin:0 0 8px}h3{font-size:15px;margin:12px 0 6px}
 .tag{display:inline-block;font:600 11px system-ui;padding:1px 6px;border-radius:8px;color:#fff;vertical-align:1px;margin-left:6px}
-.REC{background:var(--rec)}.SET{background:var(--set)}.DER{background:var(--der)}.NA{background:var(--na)}
+.REC{background:var(--rec)}.SET{background:var(--set)}.DER{background:var(--der)}.NA{background:var(--na)}.OR{background:var(--or)}
 table{border-collapse:collapse;width:100%;font-size:14px}td,th{border-bottom:1px solid var(--ln);padding:5px 6px;text-align:left;vertical-align:top}th{color:var(--mut);font-weight:600;width:34%}
 .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .fig{position:relative;height:340px}.fig svg{position:absolute;inset:0;width:100%;height:100%}
@@ -31,7 +31,8 @@ table{border-collapse:collapse;width:100%;font-size:14px}td,th{border-bottom:1px
 {
 const DATA=/*__DATA__*/null;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const tag=k=>`<span class="tag ${k}">${{REC:'RECORDED',SET:'SET',DER:'DERIVED',NA:'UNAVAILABLE'}[k]}</span>`;
+const tag=k=>`<span class="tag ${k}">${{REC:'RECORDED',SET:'SET',DER:'DERIVED',NA:'UNAVAILABLE',OR:'ORACLE'}[k]}</span>`;
+let showModel=false;
 const fmt=(v,u,d=1)=>v==null?'<span class="note">not recorded</span>':`${Number(v).toLocaleString('en',{maximumFractionDigits:d})}${u?' '+u:''}`;
 // Plant local times are shown as written in the data, independent of the viewer's time zone.
 const clock=(base,min)=>{const t=new Date(Date.parse(base.slice(0,19).replace(' ','T')+'Z')+min*60000);return t.toISOString().slice(5,16).replace('T',' ')};
@@ -60,6 +61,7 @@ function show(i){
   </table></section>
   <section class="card"><h2>Recorded controller curve ${tag('REC')}</h2>
    <div class="leg"><span><i style="background:var(--t)"></i>Bath temperature (channel 1)</span><span><i style="background:var(--sp)"></i>Temperature setpoint (channel 25)</span><span><i style="background:var(--lv)"></i>Level (channel 10, unit unconfirmed)</span>${b.channels_present.Q?'<span><i style="background:var(--q)"></i>Inflow (channel 11, unit unconfirmed)</span>':''}<span>Shaded: before the recorded batch start</span></div>
+   <label class="note" style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="mod" ${showModel?'checked':''} ${b.series.M.some(v=>v!=null)?'':'disabled'}> Show thermal model response ${tag('OR')} <span><i style="display:inline-block;width:14px;border-top:2px dashed var(--m);vertical-align:4px"></i> retrospective: the earlier identified model (type ${esc(b.model_type??'n/a')}) driven by the <b>recorded</b> setpoint, including its future values. Not a forecast. Hidden where the setpoint is 0.</span></label>
    <div class="fig"><svg id="ch" role="img" aria-label="Recorded temperature and setpoint"></svg></div>
    <div class="ctl"><button id="play" type="button">Play</button><input id="slider" type="range" min="0" max="${s.minute.length-1}" value="${pos}" aria-label="Replay position"><span id="clk" class="num"></span></div>
    <div class="read" id="read"></div>
@@ -67,6 +69,7 @@ function show(i){
   <section class="card"><h2>Recipe as set ${tag('SET')}</h2><p class="note">Set amounts from the recipe system, grouped by step in recorded order. Step order does not show when a product was added; actual dosing times are not in the data.</p>${rec}</section>
   <section class="card"><h2>Not available in this data ${tag('NA')}</h2><table>${DATA.unavailable.map(([k,v])=>`<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table></section>`;
   document.getElementById('slider').addEventListener('input',e=>{pos=+e.target.value;draw()});
+  document.getElementById('mod').addEventListener('change',e=>{showModel=e.target.checked;draw()});
   document.getElementById('play').addEventListener('click',()=>timer?stop():play());
   new ResizeObserver(draw).observe(document.querySelector('.fig'));
   draw();
@@ -92,12 +95,12 @@ function draw(){
   svg.innerHTML=g+shade+mk(start,'start')+mk(fin,'finish')+
    `<path d="${path(s.L,YL)}" fill="none" stroke="var(--lv)" stroke-width="1.2" stroke-opacity=".7"/>`+
    (cur.channels_present.Q?`<path d="${path(s.Q,YL)}" fill="none" stroke="var(--q)" stroke-width="1.2" stroke-opacity=".7"/>`:'')+
-   `<path d="${path(s.SP,Y)}" fill="none" stroke="var(--sp)" stroke-width="1.8"/><path d="${path(s.T,Y)}" fill="none" stroke="var(--t)" stroke-width="1.8"/>`+
+   (showModel?`<path d="${path(s.M,Y)}" fill="none" stroke="var(--m)" stroke-width="1.6" stroke-dasharray="5 3"/>`:'')+`<path d="${path(s.SP,Y)}" fill="none" stroke="var(--sp)" stroke-width="1.8"/><path d="${path(s.T,Y)}" fill="none" stroke="var(--t)" stroke-width="1.8"/>`+
    `<line x1="${X(c)}" x2="${X(c)}" y1="${pt}" y2="${H-pb}" stroke="currentColor" stroke-width="1.5"/>`;
   const rel=c-start;
   document.getElementById('clk').textContent=`${clock(cur.log_start_local,c)} local · ${rel>=0?'+':''}${Math.round(rel)} min from batch start`;
   const v=(a,u,d=1)=>a[pos]==null?'n/a':Number(a[pos]).toFixed(d)+u;
-  document.getElementById('read').innerHTML=`<div><b>${v(s.T,' °C')}</b><span>Bath temperature</span></div><div><b>${v(s.SP,' °C')}</b><span>Setpoint</span></div><div><b>${v(s.L,'',0)}</b><span>Level (unit unconfirmed)</span></div><div><b>${rel<0?'before start':rel>cur.duration_min?'after finish':'running'}</b><span>Batch phase (from batch record)</span></div>`;
+  document.getElementById('read').innerHTML=`<div><b>${v(s.T,' °C')}</b><span>Bath temperature</span></div><div><b>${v(s.SP,' °C')}</b><span>Setpoint</span></div><div><b>${v(s.L,'',0)}</b><span>Level (unit unconfirmed)</span></div>${showModel?`<div><b>${v(s.M,' °C')}</b><span>Model, ORACLE input</span></div>`:''}<div><b>${rel<0?'before start':rel>cur.duration_min?'after finish':'running'}</b><span>Batch phase (from batch record)</span></div>`;
 }
 if(DATA&&DATA.batches.length)show(0);
 }

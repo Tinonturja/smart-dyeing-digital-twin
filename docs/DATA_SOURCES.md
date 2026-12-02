@@ -34,3 +34,20 @@ Both are only as accurate as the recipe's set amounts.
 
 pH (the batch notes hold only a fixed target instruction), actual dosing times and amounts, program
 step meanings, metered steam per batch, bath concentration, and final measured shade.
+
+## Machine program (from earlier extraction)
+
+An earlier script decoded the program XML in `t_BatchLoadableInfo` into a step table. For each step it
+gives the program index, step index, window, line, function group, function number, synchronisation
+flags, theoretical time and maximum time. The step parameters (`treatmentParameter` / `itemValue`),
+which may hold target temperatures, are still undecoded, and there is no dictionary for the function
+numbers. The prototype reuses that table rather than decoding the XML again, and labels step meanings
+as unconfirmed.
+
+## Additional log content not yet used
+
+Besides channels 1, 10, 11 and 25, the type-27 records carry further channels (for example 12, 20 and
+21) and there are other record types (2, 7, 11, 12, 20, 23, 28). One record type carries the batch's lot
+text at the batch start, which independently confirms the log-to-batch link. A state-like record (type
+11, values 0 to 2) and event codes (type 23) are present. Their meanings are unknown and need plant
+confirmation.
