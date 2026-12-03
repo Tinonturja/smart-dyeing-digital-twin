@@ -91,9 +91,43 @@ def bundle(pids, rows):
     return out
 
 
-def write(batches, template, out):
+def add_forecasts(batches, rows, pred_file):
+    """Attach 15-minute forecasts (evaluation portion of the development split) to batches that have them.
+    Each entry: [issue minute, target minute, recorded T at target, held SP, thermal planned, ML with program, hybrid]."""
+    P = pd.read_parquet(pred_file); P["pid"] = P.pid.astype(str)
+    st = rows.assign(pid=rows.c_ProductionId.astype(str)).set_index("pid").batch_start_minute
+    for b in batches:
+        g = P[P.pid == str(b["pid"])].sort_values("i")
+        if not len(g):
+            continue
+        w0 = int(np.floor(st[str(b["pid"])]))
+        r = lambda v: None if pd.isna(v) else round(float(v), 2)
+        b["forecasts"] = [[w0 + int(i), w0 + int(i) + 15, r(t), r(a), r(c), r(d), r(e)] for i, t, a, c, d, e in
+                          zip(g.i, g.target, g.f_held_sp, g.f_m2a_planned, g.f_ml_program, g.f_hybrid)]
+    return batches
+
+
+def redact(batches):
+    """Demo copy: hide batch IDs, lot, buyer, colour, process name and product names and codes.
+    Curves, machine numbers, times and amounts stay; showing even this copy outside the project needs approval."""
+    for k, b in enumerate(batches, 1):
+        b["pid"] = f"Example {k}"
+        for f in ("lot", "buyer", "colour", "process_name"):
+            b[f] = "hidden"
+        nd = nc = 0
+        for st in b.get("recipe") or []:
+            for it in st["items"]:
+                if it.get("is_dye"):
+                    nd += 1; it["product"] = f"Dye {nd}"
+                else:
+                    nc += 1; it["product"] = f"Chemical {nc}"
+                it["code"] = "hidden"
+    return batches
+
+
+def write(batches, template, out, results=None):
     html = Path(template).read_text()
-    data = json.dumps({"batches": batches, "unavailable": UNAVAILABLE}, separators=(",", ":")).replace("</", "<\\/")
+    data = json.dumps({"batches": batches, "unavailable": UNAVAILABLE, "results": results}, separators=(",", ":")).replace("</", "<\\/")
     html = html.replace("/*__DATA__*/null", data)
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     Path(out).write_text(html)
@@ -106,6 +140,9 @@ if __name__ == "__main__":
     ap.add_argument("--auto", type=int, default=0)
     ap.add_argument("--template", default=str(paths.ROOT / "viewer" / "replay_template.html"))
     ap.add_argument("--out", default=str(paths.OUT / "replay" / "replay.html"))
+    ap.add_argument("--forecasts", help="eval_predictions.parquet from tools/ml_report.py")
+    ap.add_argument("--results", help="ml_summary.json from tools/ml_report.py")
+    ap.add_argument("--redact", action="store_true", help="hide batch IDs, lot, buyer, colour and product names (demo copy)")
     a = ap.parse_args()
     rows = pd.read_parquet(paths.OUT / "linkage" / f"{a.cohort}_rows.parquet")
     pids = list(a.pids)
@@ -117,4 +154,9 @@ if __name__ == "__main__":
         keep = [x for x in b if x["pid"] in a.pids] + [x for x in b if x["pid"] not in a.pids and x["has_heating"]][:a.auto]
         b = keep
     print("batches in replay:", [(x["pid"], x["machine"], x["has_heating"], len(x["series"]["minute"])) for x in b])
-    print("wrote", write(b, a.template, a.out))
+    if a.forecasts:
+        b = add_forecasts(b, rows, a.forecasts)
+    res = json.loads(Path(a.results).read_text()) if a.results else None
+    if a.redact:
+        b = redact(b)
+    print("wrote", write(b, a.template, a.out, res))

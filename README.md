@@ -1,58 +1,90 @@
 # Dyeing batch twin: offline research prototype
 
-Code for an offline prototype that links, for one industrial dyeing batch, the recipe as set, the
-controller's recorded temperature and setpoint, and the metered water, and replays them on the
-batch's own clock. Every value shown carries a source label: recorded, set, derived or unavailable.
+Offline research code for industrial dyeing batches. It links each batch's recipe as set, its machine
+program and the controller's recorded temperature and setpoint, replays them on the batch's own clock,
+and tests how well the bath temperature 15 minutes ahead can be forecast from information available at
+the moment of the forecast.
 
-This repository holds code and documentation only. Plant data, row-level outputs and results stay on
-the project machine and are excluded by `.gitignore`.
+This repository holds code and documentation only. Plant data and row-level outputs stay on the project
+machine and are excluded by `.gitignore`. The figures below are aggregate error statistics.
 
-## What it does now
+## Main result so far (exploratory)
 
-- `sdtwin.linkage`: links batch records, recipe lines, decoded controller logs and consumption records
-  for a month of batches. It reports coverage and checks that each log covers its batch window.
-- `sdtwin.replay`: builds a self-contained offline HTML replay for selected linked batches. It shows
-  the recorded temperature and setpoint, level, and the batch facts, with the recipe beside them.
-- `tests/`: tests on synthetic data (no plant data needed).
+On June 2026 development data, with a chronological split (fitted on batches started before 21 June,
+scored on 1,239 later batches; 115,730 forecasts), the mean absolute error of the temperature
+15 minutes ahead was:
+
+| Method | Error, C |
+| --- | --- |
+| Assume the current setpoint is reached (held setpoint) | 4.90 |
+| Existing thermal model, setpoint held | 4.90 |
+| Existing thermal model, driven by the planned setpoint path from the machine program | 4.49 |
+| Gradient-boosted trees, no program information | 4.20 |
+| Gradient-boosted trees, with program information | 3.53 |
+| Hybrid: thermal model with planned path plus a learned correction | 3.33 |
+| Reference only: thermal model given the recorded future setpoint (ORACLE) | 1.34 |
+
+The hybrid was lower than the thermal model with planned path by 1.16 C (95% bootstrap interval over
+batches 1.09 to 1.22) and lower than the trees with program information by 0.20 C (0.15 to 0.24).
+
+**Limitations.**
+- June was already inspected in earlier work. This is not an independent test. A final test is
+  planned on a later, unopened export under a frozen protocol (`docs/FORECAST_PROTOCOL.md`).
+- When the setpoint does not change within 15 minutes, simply assuming the current setpoint is best
+  (0.54 C) and the hybrid is worse (1.21 C). On one machine type (35 evaluation batches) the thermal
+  model with planned path and the hybrid are worse than the held setpoint.
+- Program-informed methods use step meanings inferred from the data, not confirmed by the plant, and
+  assume the running step can be read during a batch, which is not verified.
+- The thermal model's parameters are effective closed-loop estimates, not physical constants
+  (`docs/THERMAL_MODEL.md`).
+
+## What the code does
+
+| Module | Purpose |
+| --- | --- |
+| `sdtwin.linkage` | Links batch records, recipe lines, decoded controller logs and consumption records; checks that each log covers its batch window |
+| `sdtwin.thermal_overlay`, `sdtwin.thermal_eval` | Earlier thermal model, run retrospectively against simple baselines with the earlier protocol's segmentation |
+| `sdtwin.forecast` | Decision-time forecasts (persistence, held setpoint, trend, thermal model) and coverage accounting |
+| `sdtwin.program_params`, `sdtwin.step_events`, `sdtwin.planned_path` | Program step parameters, logged step events, and a causal planned setpoint path (hypothesised semantics) |
+| `sdtwin.log_gaps` | Suspected logging gaps in the temperature channel |
+| `sdtwin.freeze` | Seal and freeze records; the final test refuses to run without them |
+| `sdtwin.replay` | Offline HTML replay with recorded curves, recipe, program and 15-minute forecasts; `--redact` hides identities for demonstrations |
+| `tools/` | Reports, robustness checks, the machine-learning comparison and reconciliation scripts |
+
+Every value in the replay carries a source label: RECORDED, SET, PLANNED, PREDICTED, DERIVED,
+INFERRED, ORACLE or UNAVAILABLE.
 
 ## What it does not do
-
-- It is not connected to a plant and does not run in real time.
-- It does not forecast, optimise or control anything yet.
-- It does not show pH, actual dosing times, bath concentration or measured shade. None of these are in
-  the data.
+- It is not connected to a plant, does not run in real time and controls nothing.
+- It does not show pH, actual dosing times, bath concentration or measured shade; none are in the data.
 
 ## Run
 
-Put the input locations in `restricted/local_paths.json`, which is untracked. Relative paths are read
-from the project root:
+Input locations go in `restricted/local_paths.json` (untracked; paths relative to the project root):
 
 ```
-{"parquet": "<parquet export folder>", "series": "<decoded series folder>", "parse": "<decode stats folder>"}
+{"parquet": "<parquet export>", "series": "<decoded series>", "parse": "<decode stats>", "program": "<program steps>"}
 ```
 
-The environment variables `SDT_PROJECT_DATA`, `SDT_SERIES` and `SDT_PARSE` override that file. Then:
-
 ```
-pip install -r requirements.txt
+pip install -r requirements.txt scikit-learn
 PYTHONPATH=src python -m sdtwin.linkage --year 2026 --month 6
-PYTHONPATH=src python -m sdtwin.replay --cohort 2026-06 --auto 6     # writes restricted/replay/replay.html
+PYTHONPATH=src python -m sdtwin.forecast --cohort 2026-06
+PYTHONPATH=src python tools/extract_planned.py --cohort 2026-06 --what steps     # and --what events
+PYTHONPATH=src python tools/ml_dataset.py --rates                                # then shards, then --combine
+PYTHONPATH=src python tools/ml_forecast.py --fit hybrid                          # also ml_basic, ml_program
+PYTHONPATH=src python tools/ml_report.py
+PYTHONPATH=src python -m sdtwin.replay --cohort 2026-06 --auto 3 --forecasts restricted/ml/eval_predictions.parquet --results restricted/ml/ml_summary.json --redact
 python -m pytest -q
 ```
-
-The decoded series come from a separate log decoder in the earlier project. See `docs/DATA_SOURCES.md`.
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
-| `src/sdtwin/` | Data access, linkage, recipe parsing, replay builder |
+| `src/sdtwin/` | Library code |
+| `tools/` | Command-line analyses and reports |
 | `viewer/replay_template.html` | Replay page (no data; the builder embeds data into a local copy) |
 | `tests/` | Synthetic-data tests |
-| `docs/` | Architecture, data sources and time-alignment method |
+| `docs/` | Data sources, time alignment, thermal model, forecast protocol, planned path |
 | `restricted/` | Local outputs with row-level data (never committed) |
-
-## Status
-
-This is an early prototype for research use. The linkage and replay run on historical data. Model
-evaluation and the program-step decoding have not been done yet.

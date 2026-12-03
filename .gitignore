@@ -15,6 +15,7 @@
 !docs/THERMAL_EVALUATION.md
 !docs/FORECAST_PROTOCOL.md
 !docs/PLANNED_PATH.md
+!docs/THERMAL_MODEL.md
 !tools/*.py
 
 # Never committed: plant data, row-level outputs, inputs, handoff notes.
