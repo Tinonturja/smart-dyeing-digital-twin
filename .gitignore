@@ -8,6 +8,7 @@
 !pytest.ini
 !src/sdtwin/*.py
 !tests/*.py
+!tests/test_replay.cjs
 !viewer/replay_template.html
 !docs/ARCHITECTURE.md
 !docs/DATA_SOURCES.md
@@ -17,6 +18,7 @@
 !docs/PLANNED_PATH.md
 !docs/THERMAL_MODEL.md
 !docs/LEAKAGE_TESTS.md
+!docs/forecast-comparison.svg
 !tools/*.py
 
 # Never committed: plant data, row-level outputs, inputs, handoff notes.

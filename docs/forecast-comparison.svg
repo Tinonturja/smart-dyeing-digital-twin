@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 232" role="img" aria-labelledby="title desc"><title id="title">June evaluation, 15-minute temperature forecast</title><desc id="desc">Across all forecasts, hybrid error is lower. During steady setpoints, holding the setpoint gives lower error.</desc><rect width="840" height="232" fill="#fffcf6"/><g font-family="Georgia,serif" fill="#262323"><text x="25" y="35" font-size="24">When does the program help?</text></g><g font-family="Arial,sans-serif" fill="#524b48" font-size="15"><text x="25" y="60">June development data · Mean absolute error (°C) · Lower is better</text>
+<text x="25" y="111">All forecasts</text>
+<rect x="235" y="93" width="440.73" height="8" fill="#5a5655"/><text x="685.73" y="101">4.90</text>
+<rect x="235" y="112" width="299.79" height="8" fill="#71375c"/><text x="544.79" y="120">3.33</text>
+<text x="25" y="165">Setpoint held steady</text>
+<rect x="235" y="147" width="48.51" height="8" fill="#5a5655"/><text x="293.51" y="155">0.54</text>
+<rect x="235" y="166" width="108.63" height="8" fill="#71375c"/><text x="353.63" y="174">1.21</text>
+<rect x="235" y="205" width="15" height="8" fill="#5a5655"/><text x="257" y="215">Held setpoint</text><rect x="390" y="205" width="15" height="8" fill="#71375c"/><text x="412" y="215">Hybrid</text></g></svg>
