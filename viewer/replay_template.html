@@ -80,16 +80,18 @@ function show(i){
   draw();
 }
 function resultsCard(){
-  const R=DATA.results;if(!R)return '';
+  const A=DATA.results;if(!A||!A.june)return '';const R=A.june;
   const L={persistence:'Persistence (T stays as now)',held_sp:'Held setpoint (T reaches current SP)',trend:'Trend (last 5 min extrapolated)',m2a_held:'Thermal model, setpoint held',m2a_planned:'Thermal model, planned setpoint path',ml_basic:'ML, no program information',ml_program:'ML, with program information',hybrid:'Hybrid: thermal model + ML correction',m2a_oracle:'Thermal model with recorded future setpoint'};
-  const rows=Object.keys(L).map(k=>`<tr><td>${L[k]} ${k==='m2a_oracle'?tag('OR'):tag('PRED')}</td><td class="num">${R.mae_eval[k].toFixed(2)}</td><td class="num">${R.perbatch_mae_eval[k].toFixed(2)}</td></tr>`).join('');
-  const c=R.contrasts['hybrid minus m2a_planned'],c2=R.contrasts['hybrid minus ml_program'];
+  const rows=Object.keys(L).map(k=>`<tr><td>${L[k]} ${k==='m2a_oracle'?tag('OR'):tag('PRED')}</td><td class="num">${R.mae[k].toFixed(2)}</td><td class="num">${R.perbatch_mae[k].toFixed(2)}</td></tr>`).join('');
+  const ci=c=>`${c.diff} °C (95% interval over batches ${c.batch[0]} to ${c.batch[1]})`;
   const u=R.by_sp_change['setpoint unchanged in horizon'];
+  const may=(k,t)=>{const X=A[k];if(!X)return '';return `<li>${t}: hybrid ${X.mae.hybrid.toFixed(2)}, held setpoint ${X.mae.held_sp.toFixed(2)}, ML with program ${X.mae.ml_program.toFixed(2)} °C (${X.eval.batches.toLocaleString('en')} batches).</li>`};
   return `<section class="card"><h2>15-minute forecast error, development data ${tag('PRED')}</h2>
-  <p class="note">Mean absolute error in °C of the temperature 15 minutes ahead. Chronological split inside June 2026: fitted on batches started before 21 June, scored on ${R.batches.eval} later batches (${R.rows.eval.toLocaleString('en')} forecasts). June was already inspected in earlier work, so this is <b>exploratory, not an independent test</b>.</p>
+  <p class="note">Mean absolute error in °C of the bath temperature 15 minutes ahead, using only information available at the moment of the forecast. Fitted on June batches started ${R.train.start_min.slice(5,10)} to ${R.train.start_max.slice(5,10)} (${R.train.batches.toLocaleString('en')} batches); scored on batches started ${R.eval.start_min.slice(5,10)} to ${R.eval.start_max.slice(5,10)} (${R.eval.batches.toLocaleString('en')} batches, ${R.eval.forecasts.toLocaleString('en')} forecasts). These months were inspected in earlier work: <b>exploratory, not an independent test</b>.</p>
   <table><thead><tr><th style="width:auto">Method</th><th class="num">Error, all forecasts</th><th class="num">Error, per batch</th></tr></thead><tbody>${rows}</tbody></table>
-  <p class="note">Hybrid minus thermal model with planned path: ${c.diff} °C (95% interval over batches ${c.batch[0]} to ${c.batch[1]}). Hybrid minus ML with program: ${c2.diff} °C (${c2.batch[0]} to ${c2.batch[1]}).</p>
-  <p class="note"><b>Limitations.</b> When the setpoint does not change within 15 minutes, simply assuming the current setpoint is best (${u.held_sp} °C) and the hybrid is worse (${u.hybrid} °C). Program-informed methods use step meanings inferred from the data (not confirmed by the plant) and assume the current step can be read during a batch (not verified). The ORACLE row uses the recorded future setpoint and is a reference, not a forecast.</p></section>`;
+  <p class="note">Hybrid minus held setpoint: ${ci(R.contrasts['hybrid minus held_sp'])}. Hybrid minus ML with program: ${ci(R.contrasts['hybrid minus ml_program'])}.</p>
+  <p class="note">Checks on May 2026 (also exploratory):</p><ul class="note">${may('may_prior','Models fitted on April only, scored on May')}${may('may_transfer','June-trained models applied to May (retrospective: trained on later data)')}</ul>
+  <p class="note"><b>Limitations.</b> When the setpoint does not change within 15 minutes, assuming the current setpoint is best (${u.held_sp} °C) and the hybrid is worse (${u.hybrid} °C). Program-informed methods use step meanings inferred from the data (not confirmed by the plant) and assume the current step can be read during a batch (not verified). The last row uses the recorded future setpoint (ORACLE) and is a reference, not a forecast.</p></section>`;
 }
 function progSection(b){
   const p=b.program;

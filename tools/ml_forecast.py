@@ -1,65 +1,56 @@
-"""Data-driven and hybrid 15-minute forecasts on development data (exploratory).
+"""15-minute forecast experiments on development data (all exploratory; every period was inspected before).
 
-Fitted on the training portion only (batches started before the split date); scored once on the
-evaluation portion. Settings are fixed in this file, chosen before scoring, not tuned on evaluation rows.
-  ml_basic   gradient-boosted trees predicting T(t+15) - T(t) from recent T, SP and machine type
-  ml_program the same plus program-informed features (planned setpoint path, current logged step)
-  hybrid     the same inputs as ml_program, predicting the error of the thermal model driven by the
-             planned path; forecast = thermal model + predicted correction
-All forecasts start from information at t only. Rows without a program position are left out for every
-method, so all methods are scored on identical rows.
-Usage: PYTHONPATH=src python3 tools/ml_forecast.py --fit ml_basic|ml_program|hybrid ;  then --report
+Experiments (training rows -> evaluation rows; all use rows with a program position only):
+  june          June batches started before 21 June -> June batches started 21 June or later.
+                Ramp-rate defaults from the June training batches (rates_june_train.json).
+  may_transfer  the June-trained models, unchanged -> May batches. Retrospective transfer check:
+                the models were trained on LATER data than they are evaluated on.
+                May rows built with the June-training ramp-rate defaults.
+  may_prior     April batches -> May batches. Everything fitted on April only, including the ramp-rate
+                defaults (rates_april.json) and the step-category codes.
+Model settings are fixed in src/sdtwin/ml_features.py (SETTINGS) and were not tuned on any evaluation rows.
+Usage: PYTHONPATH=src python3 tools/ml_forecast.py --exp june|may_transfer|may_prior
+Writes restricted/ml/exp_<exp>_rows.parquet (evaluation rows with all forecasts) and exp_<exp>_split.json.
 """
 import argparse, json
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import HistGradientBoostingRegressor
 
 from sdtwin import paths
+from sdtwin import ml_features as mf
 
-O = paths.OUT / "ml"; HZ = 15
-SETTINGS = dict(loss="absolute_error", learning_rate=0.05, max_iter=300, max_leaf_nodes=31, min_samples_leaf=200,
-                l2_regularization=0.0, early_stopping=False, random_state=0)
-BASE = ["T0", "dT5", "dT10", "SP0", "gap0", "dSP10", "tmin", "mtype_c"]
-PROG = ["plan5_d", "plan15_d", "planmean_d", "planmax_d", "step_c", "step_running", "step_elapsed", "step_theo", "step_v1_d", "step_v2"]
-CAT = ["mtype_c", "step_c"]
+O = paths.OUT / "ml"
+EXPS = {"june": ("jun_jr", "jun_jr", "2026-06-21"), "may_transfer": ("jun_jr", "may_jr", "2026-06-21"),
+        "may_prior": ("apr_ar", "may_ar", None)}
 
 
-def load():
-    D = pd.read_parquet(O / f"2026-06_h{HZ}.parquet"); D = D[D.plan].copy()
-    D["dT5"] = D.T0 - D.T5; D["dT10"] = D.T0 - D.T10; D["gap0"] = D.SP0 - D.T0; D["dSP10"] = D.SP0 - D.SP10
-    for c, s in [("plan5_d", "plan5"), ("plan15_d", "plan15"), ("planmean_d", "plan_mean15"), ("planmax_d", "plan_max15"), ("step_v1_d", "step_v1")]:
-        D[c] = D[s] - D.SP0
-    D["step_running"] = D.step_running.astype(float)
-    D["mtype_c"] = D.mtype.astype(int)
-    codes = {c: k for k, c in enumerate(sorted((D.step_fg * 100 + D.step_fn).dropna().unique()))}
-    D["step_c"] = (D.step_fg * 100 + D.step_fn).map(codes).astype(float)
-    lo, hi = np.minimum(D.T0, D.SP0), np.maximum(D.T0, D.SP0)
-    D["f_persistence"] = D.T0; D["f_held_sp"] = D.SP0; D["f_trend"] = np.clip(D.T0 + HZ * (D.T0 - D.T5) / 5, lo, hi)
-    D["f_m2a_held"] = D.m2a_held; D["f_m2a_planned"] = D.m2a_planned; D["f_m2a_oracle"] = D.m2a_oracle
-    D["day"] = D.start.dt.date.astype(str)
-    return D
+def load(tag):
+    D = pd.read_parquet(O / f"{tag}.parquet"); return D[D.plan].copy()
 
 
-def fit(name):
-    D = load(); tr = D[D.portion == "train"]; ev = D[D.portion == "eval"]
-    feats = BASE if name == "ml_basic" else BASE + PROG
-    if name == "hybrid":
-        feats = feats + ["m2a_planned_d"]; D["m2a_planned_d"] = D.m2a_planned - D.T0; tr = D[D.portion == "train"]; ev = D[D.portion == "eval"]
-        y = tr.target - tr.m2a_planned; base_tr, base_ev = tr.m2a_planned, ev.m2a_planned
-    else:
-        y = tr.target - tr.T0; base_tr, base_ev = tr.T0, ev.T0
-    cat = [f in CAT for f in feats]
-    m = HistGradientBoostingRegressor(categorical_features=cat, **SETTINGS).fit(tr[feats], y)
-    out = pd.DataFrame({"pid": D.pid, "i": D.i, f"f_{name}": np.r_[base_tr + m.predict(tr[feats]), base_ev + m.predict(ev[feats])]}
-                       if False else {"pid": pd.concat([tr.pid, ev.pid]), "i": pd.concat([tr.i, ev.i]),
-                                      f"f_{name}": np.r_[base_tr + m.predict(tr[feats]), base_ev + m.predict(ev[feats])]})
-    out.to_parquet(O / f"pred_{name}.parquet", index=False)
-    print(name, "train MAE %.3f" % np.abs(base_tr + m.predict(tr[feats]) - tr.target).mean(),
-          "| eval MAE %.3f" % np.abs(base_ev + m.predict(ev[feats]) - ev.target).mean(), "| features", len(feats))
+def run(exp):
+    trn_tag, ev_tag, cut = EXPS[exp]
+    tr = load(trn_tag); ev = load(ev_tag)
+    if exp == "june":
+        tr, ev = tr[tr.start < pd.Timestamp(cut)], ev[ev.start >= pd.Timestamp(cut)]
+    elif exp == "may_transfer":
+        tr = tr[tr.start < pd.Timestamp(cut)]
+    assert not set(tr.pid) & set(ev.pid), "a batch is in both training and evaluation"
+    codes = mf.fit_codes(tr); trp = mf.prepare(tr, codes); evp = mf.prepare(ev, codes)
+    for name in mf.MODELS:
+        m = mf.fit_model(name, trp)
+        evp[f"f_{name}"] = mf.predict(name, m, evp); trp[f"f_{name}"] = mf.predict(name, m, trp)
+    keep = ["pid", "i", "machine", "mtype", "start", "target", "T0", "SP0", "plan15", "sp_changed", "crosses_off"] + \
+           [c for c in evp.columns if c.startswith("f_")]
+    evp[keep].to_parquet(O / f"exp_{exp}_rows.parquet", index=False)
+    info = {"experiment": exp, "train_tag": trn_tag, "eval_tag": ev_tag,
+            "train": {"batches": int(tr.pid.nunique()), "forecasts": int(len(tr)), "start_min": str(tr.start.min()), "start_max": str(tr.start.max())},
+            "eval": {"batches": int(ev.pid.nunique()), "forecasts": int(len(ev)), "start_min": str(ev.start.min()), "start_max": str(ev.start.max()),
+                     "machines": int(ev.machine.nunique()), "days": int(ev.start.dt.date.nunique())},
+            "rates_file": json.loads((O / ("rates_april.json" if exp == "may_prior" else "rates_june_train.json")).read_text())["rates"],
+            "step_codes_fitted_on": "training rows", "train_mae": {n: round(float(np.abs(trp[f'f_{n}'] - trp.target).mean()), 3) for n in mf.MODELS}}
+    (O / f"exp_{exp}_split.json").write_text(json.dumps(info, indent=1)); print(json.dumps({k: info[k] for k in ("train", "eval", "train_mae")}))
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(); ap.add_argument("--fit"); a = ap.parse_args()
-    if a.fit:
-        fit(a.fit)
+    ap = argparse.ArgumentParser(); ap.add_argument("--exp", required=True, choices=list(EXPS)); run(ap.parse_args().exp)

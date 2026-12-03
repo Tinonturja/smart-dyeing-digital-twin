@@ -16,6 +16,7 @@
 !docs/FORECAST_PROTOCOL.md
 !docs/PLANNED_PATH.md
 !docs/THERMAL_MODEL.md
+!docs/LEAKAGE_TESTS.md
 !tools/*.py
 
 # Never committed: plant data, row-level outputs, inputs, handoff notes.

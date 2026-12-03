@@ -24,8 +24,14 @@ scored on 1,239 later batches; 115,730 forecasts), the mean absolute error of th
 | Hybrid: thermal model with planned path plus a learned correction | 3.33 |
 | Reference only: thermal model given the recorded future setpoint (ORACLE) | 1.34 |
 
-The hybrid was lower than the thermal model with planned path by 1.16 C (95% bootstrap interval over
-batches 1.09 to 1.22) and lower than the trees with program information by 0.20 C (0.15 to 0.24).
+The hybrid was lower than the held setpoint by 1.57 C (95% bootstrap interval over batches 1.48 to
+1.65) and lower than the trees with program information by 0.20 C (0.15 to 0.24).
+
+Checks on May 2026 (also exploratory, same eligible forecasts for every method, 3,580 batches):
+fitted on April only, hybrid 3.23, held setpoint 4.97, trees with program 3.42 C; the June-trained
+models applied to May (trained on later data, so a retrospective transfer check) gave 3.25, 4.97, 3.45 C.
+
+Leakage tests and their limits: `docs/LEAKAGE_TESTS.md`.
 
 **Limitations.**
 - June was already inspected in earlier work. This is not an independent test. A final test is
@@ -71,10 +77,12 @@ pip install -r requirements.txt scikit-learn
 PYTHONPATH=src python -m sdtwin.linkage --year 2026 --month 6
 PYTHONPATH=src python -m sdtwin.forecast --cohort 2026-06
 PYTHONPATH=src python tools/extract_planned.py --cohort 2026-06 --what steps     # and --what events
-PYTHONPATH=src python tools/ml_dataset.py --rates                                # then shards, then --combine
-PYTHONPATH=src python tools/ml_forecast.py --fit hybrid                          # also ml_basic, ml_program
-PYTHONPATH=src python tools/ml_report.py
-PYTHONPATH=src python -m sdtwin.replay --cohort 2026-06 --auto 3 --forecasts restricted/ml/eval_predictions.parquet --results restricted/ml/ml_summary.json --redact
+PYTHONPATH=src python tools/ml_dataset.py --fit-rates --cohort 2026-06 --before 2026-06-21 --rates-out rates_june_train.json
+PYTHONPATH=src python tools/ml_dataset.py --cohort 2026-06 --rates rates_june_train.json --tag jun_jr --shard 0   # shards 0..7, then --combine
+PYTHONPATH=src python tools/ml_forecast.py --exp june                            # also may_transfer, may_prior
+PYTHONPATH=src python tools/ml_report.py --exp june
+PYTHONPATH=src python tools/ml_checks.py
+PYTHONPATH=src python -m sdtwin.replay --cohort 2026-06 --auto 3 --forecasts restricted/ml/eval_predictions.parquet --results restricted/ml/viewer_results.json --redact
 python -m pytest -q
 ```
 
