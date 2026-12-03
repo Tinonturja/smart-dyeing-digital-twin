@@ -1,4 +1,4 @@
-"""Logging gaps in the bath temperature channel, on the same minute grid as the decoded series.
+"""Suspected logging gaps in the bath temperature channel, on the same minute grid as the decoded series.
 
 The decoded series is zero-order held, so a gap in logging looks like a repeated value. This module
 re-reads the raw controller log (read only) and records, for every grid minute, how long it has been
@@ -85,8 +85,9 @@ GAP_AFTER_MIN = 10       # minutes after the resume still counted as affected
 
 
 def gap_flags(cohort, series):
-    """Per-minute flags. A logging gap is a silence of GAP_SILENCE_MIN+ minutes in the temperature channel
-    that ends with a jump above GAP_JUMP_C (the temperature changed while nothing was logged). Silences
+    """Per-minute flags. A SUSPECTED logging gap is a silence of GAP_SILENCE_MIN+ minutes in the temperature channel
+    that ends with a jump above GAP_JUMP_C (the temperature appears to have changed while nothing was
+    logged). Suspected, because the logging rule (on change, dead band, resolution) is not confirmed. Silences
     that end with no jump are treated as 'no change', since the channel is logged on change.
     Returns pid, minute, stale_T, gap_affected (from the silence start to GAP_AFTER_MIN after the resume)."""
     import glob
