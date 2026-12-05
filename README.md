@@ -51,3 +51,11 @@ PYTHONPATH=src python3 -m pytest -q
 ```
 
 Reproducing the industrial estimates requires the restricted controller and recipe records. The source tree includes the [batch linkage](src/sdtwin/linkage.py), [feature construction](src/sdtwin/ml_features.py), [forecast comparisons](tools/ml_report.py) and [offline viewer](viewer/replay_template.html).
+
+## Licence and credit
+
+Code: MIT ([`LICENSE`](LICENSE)). Documentation, figures and example outputs: CC BY 4.0
+([`LICENSE-DOCS.md`](LICENSE-DOCS.md)). Both licences require credit to the author when the work is reused.
+To cite this repository, use the **Cite this repository** button ([`CITATION.cff`](CITATION.cff)).
+
+Author: Tinon Turja Majumder · [ORCID 0009-0000-0684-398X](https://orcid.org/0009-0000-0684-398X) · tinonturja@gmail.com
